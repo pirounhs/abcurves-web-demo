@@ -1,0 +1,549 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ABCurves Aim Trainer</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='7' fill='%23211f1d'/><path d='M5.5 21.5 14 15.2' stroke='%233ddc84' stroke-width='3' stroke-linecap='round'/><path d='M18 13.8 26.5 15.6' stroke='%23ff8f2e' stroke-width='3' stroke-linecap='round'/><path d='M16 9.5v9' stroke='%23b98cff' stroke-width='2.5' stroke-linecap='round'/></svg>">
+<link rel="stylesheet" href="./css/app.css">
+<script>
+// Static hosts (GitHub Pages) cannot send COOP/COEP, so register a service
+// worker that attaches them and reload once to pick up cross-origin
+// isolation and higher-resolution event timestamps. Servers that already
+// send the headers skip this entirely, as does file://.
+// Once isolation is achieved, clear the reload guard so a later load that
+// somehow lost SW control (worker update, eviction) may retry once more.
+if (crossOriginIsolated) sessionStorage.removeItem('coi-reloaded');
+if (!crossOriginIsolated && 'serviceWorker' in navigator && location.protocol !== 'file:'
+    && !sessionStorage.getItem('coi-reloaded')) {
+  navigator.serviceWorker.register('./coi-sw.js').then((registration) => {
+    const reload = () => {
+      sessionStorage.setItem('coi-reloaded', '1');
+      location.reload();
+    };
+    if (registration.active && !navigator.serviceWorker.controller) reload();
+    else navigator.serviceWorker.addEventListener('controllerchange', reload, { once: true });
+  }).catch(() => {});
+}
+</script>
+</head>
+<body>
+<canvas id="scene"></canvas>
+<canvas id="overlay"></canvas>
+
+<div id="crosshair" aria-hidden="true"><span class="dot"></span></div>
+<div id="markers" aria-hidden="true"></div>
+
+<div id="hud" class="hidden">
+  <div class="hud-row hud-top">
+    <div class="hud-cell left">
+      <span class="hud-chip" id="chip-rate"><i class="led"></i><b id="hud-hz">--</b> Hz</span>
+      <span class="hud-chip" id="chip-input"><i class="led"></i><span id="hud-input">raw counts</span></span>
+      <span class="hud-chip" id="chip-sidecar"><i class="led"></i><span id="hud-sidecar">model</span></span>
+    </div>
+    <div class="hud-cell center"><span id="hud-timer" class="num">60.0</span></div>
+    <div class="hud-cell right">
+      <span class="hud-chip"><span id="hud-scenario">Flick</span></span>
+      <span class="hud-mode" id="hud-mode">Human only</span>
+    </div>
+  </div>
+
+  <div class="hud-row hud-mid">
+    <div class="hud-cell left">
+      <div class="hud-score num" id="hud-score">0</div>
+      <div class="hud-score-label">score</div>
+      <div class="hud-sub"><b id="hud-accuracy">--</b> accuracy</div>
+      <div class="hud-sub"><b id="hud-ttk">--</b> ms median</div>
+    </div>
+    <div class="hud-cell right">
+      <div class="hud-spine" id="hud-spine" aria-hidden="true">
+        <span class="sp-node a">A</span><i class="sp-seg sa"></i><span class="sp-node b">B</span><i class="sp-seg sb"></i><span class="sp-node c">C</span>
+      </div>
+      <div id="hud-seam"></div>
+    </div>
+  </div>
+
+  <div class="hud-row hud-bottom">
+    <div class="hud-cell left"><span><kbd>Esc</kbd> pause</span></div>
+    <div class="hud-cell right"><span id="hud-build"></span></div>
+  </div>
+</div>
+
+<div id="menu" data-state="idle">
+  <div class="shell">
+
+    <!-- ROW 1 · run bar. Collapses to zero height at the start screen. -->
+    <div class="runbar" id="runbar">
+      <span class="pulse warn" aria-hidden="true"><i></i></span>
+      <div class="runbar-id" role="status" aria-live="polite">
+        <b>Run paused</b>
+        <span class="runbar-facts">
+          <span id="runbar-scenario">—</span>
+          <span class="runbar-mode" id="runbar-mode" data-mode="human">Human only</span>
+          <span><b class="num" id="runbar-left">0:00</b> left of <b class="num" id="runbar-length">60 s</b></span>
+          <span>seed <b class="num" id="runbar-seed">0</b></span>
+        </span>
+      </div>
+      <button id="endrun" class="btn btn--danger" type="button"
+              title="End this run now and record it to Sessions">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2.5" fill="currentColor"/></svg>
+        End run
+      </button>
+    </div>
+
+    <aside class="side">
+      <div class="brand">
+        <h1>AB<i class="seam-bar" aria-hidden="true"></i>Curves Aim Trainer</h1>
+        <p>Human aim, or the model finishing your flick.</p>
+      </div>
+
+      <nav class="nav" id="nav">
+        <div class="nav-hl" id="nav-hl"></div>
+        <button class="nav-item on" type="button" data-page="play">
+          <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="22" x2="18" y1="12" y2="12"/><line x1="6" x2="2" y1="12" y2="12"/><line x1="12" x2="12" y1="6" y2="2"/><line x1="12" x2="12" y1="22" y2="18"/></svg>
+          <span>Play</span>
+        </button>
+        <button class="nav-item" type="button" data-page="sens">
+          <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="2" width="14" height="20" rx="7"/><path d="M12 6v4"/></svg>
+          <span>Sensitivity</span>
+        </button>
+        <button class="nav-item" type="button" data-page="display">
+          <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="20" height="14" x="2" y="3" rx="2"/><line x1="8" x2="16" y1="21" y2="21"/><line x1="12" x2="12" y1="17" y2="21"/></svg>
+          <span>Display</span>
+        </button>
+        <button class="nav-item" type="button" data-page="results">
+          <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v16a2 2 0 0 0 2 2h16"/><path d="M18 17V9"/><path d="M13 17V5"/><path d="M8 17v-3"/></svg>
+          <span>Sessions</span>
+          <span class="nav-count num" id="sessions-count" hidden>0</span>
+        </button>
+        <button class="nav-item" type="button" data-page="about">
+          <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><path d="M12 17h.01"/></svg>
+          <span>How it works</span>
+        </button>
+      </nav>
+
+      <!-- Resume stays bottom-left where Start always was (muscle memory);
+           End run sits top-right, diagonally far from it. -->
+      <div class="side-foot">
+        <div class="status" id="status">
+          <span class="pulse"><i class="ring"></i><i></i></span>
+          <span class="txt">Model<small id="status-detail">loading…</small></span>
+        </div>
+        <button id="start" class="btn btn--accent btn--lg" type="button">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4.5 19 12 7 19.5z" fill="currentColor"/></svg>
+          <span id="start-label">Start run</span>
+        </button>
+      </div>
+    </aside>
+
+    <main class="content">
+      <!-- ------------------------------------------------------------ play -->
+      <section class="page" data-page="play">
+        <p class="page-locked">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+          These are the settings the run in progress started with. End the run to change them.
+        </p>
+        <h2>Scenario</h2>
+        <div class="cards" id="scenario-list"></div>
+
+        <h2>Run setup</h2>
+        <div class="panel">
+          <div class="row">
+            <div class="label">
+              <span class="name">Who finishes the flick</span>
+            </div>
+            <div class="ctl">
+              <div class="seg" id="mode-seg">
+                <div class="seg-pill"></div>
+                <button class="seg-btn" type="button" data-value="human"><i class="seg-dot"></i>Human only</button>
+                <button class="seg-btn on" type="button" data-value="abcurves"><i class="seg-dot"></i>ABCurves assist</button>
+              </div>
+            </div>
+          </div>
+          <div class="row">
+            <div class="label">
+              <span class="name">Run length</span>
+            </div>
+            <div class="ctl">
+              <div class="slider">
+                <input class="slider-range" id="duration" type="range" min="0" max="7" step="1" value="3"
+                       aria-label="Run length" aria-valuetext="60 seconds">
+                <div class="slider-ticks" id="duration-ticks" aria-hidden="true"></div>
+              </div>
+              <span class="slider-val num" id="duration-value">60 s</span>
+            </div>
+          </div>
+          <div class="row">
+            <div class="label">
+              <span class="name">Target sequence seed</span>
+              <span class="hint">Same seed, same targets. A new one rolls after every run.</span>
+            </div>
+            <div class="ctl">
+              <div class="field" id="seed-field">
+                <input id="seed" type="number" inputmode="numeric" min="0" max="999999" step="1" value="2026"
+                       aria-label="Target sequence seed">
+                <button class="field-btn" id="seed-random" type="button"
+                        title="New random seed" aria-label="New random seed">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/></svg>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <details class="fold" id="assist-fold">
+          <summary>
+            <span>Assist tuning</span>
+            <span class="fold-chev chev" aria-hidden="true"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6.5 8 10.5 12 6.5"/></svg></span>
+          </summary>
+          <div class="panel">
+            <div class="row">
+              <div class="label">
+                <span class="name">Takeover point, short flicks</span>
+                <span class="hint">How far along the flick — start to the target's <b>edge</b>, in % —
+                  ABCurves takes over.</span>
+              </div>
+              <div class="ctl">
+                <div class="slider">
+                  <input class="slider-range" id="assist-cut-short" data-assist type="range"
+                    min="70" max="90" step="1" value="90" aria-label="Takeover point for short flicks">
+                  <div class="slider-ticks" id="assist-cut-short-ticks" aria-hidden="true"></div>
+                </div>
+                <span class="slider-val num" id="assist-cut-short-value">90%</span>
+              </div>
+            </div>
+            <div class="row">
+              <div class="label">
+                <span class="name">Takeover point, long flicks</span>
+                <span class="hint">Long flicks hand off later. The model trained on 78–92%.</span>
+              </div>
+              <div class="ctl">
+                <div class="slider">
+                  <input class="slider-range" id="assist-cut-long" data-assist type="range"
+                    min="70" max="92" step="1" value="92" aria-label="Takeover point for long flicks">
+                  <div class="slider-ticks" id="assist-cut-long-ticks" aria-hidden="true"></div>
+                </div>
+                <span class="slider-val num" id="assist-cut-long-value">92%</span>
+              </div>
+            </div>
+            <div class="row">
+              <div class="label">
+                <span class="name">Short-to-long ramp</span>
+                <span class="hint">Flick length in mouse counts. At the first number the takeover uses the
+                  short value, at the second the long one, blending in between.</span>
+              </div>
+              <div class="ctl">
+                <div class="duo">
+                  <input id="assist-ramp-lo" data-assist type="number" inputmode="numeric"
+                    step="10" min="40" max="900" value="150" aria-label="Ramp start, counts">
+                  <span class="duo-dash" aria-hidden="true">–</span>
+                  <input id="assist-ramp-hi" data-assist type="number" inputmode="numeric"
+                    step="10" min="60" max="2000" value="400" aria-label="Ramp end, counts">
+                </div>
+              </div>
+            </div>
+            <div class="row">
+              <div class="label">
+                <span class="name">Landing hold</span>
+                <span class="hint">Milliseconds your movement is ignored once the model parks inside the
+                  target, so the click lands on a still crosshair. 0 turns it off.</span>
+              </div>
+              <div class="ctl">
+                <div class="slider">
+                  <input class="slider-range" id="assist-hold" data-assist type="range"
+                    min="0" max="100" step="5" value="30" aria-label="Landing hold">
+                  <div class="slider-ticks" id="assist-hold-ticks" aria-hidden="true"></div>
+                </div>
+                <span class="slider-val num" id="assist-hold-value">30 ms</span>
+              </div>
+            </div>
+            <div class="row">
+              <div class="label">
+                <span class="name">Give up after</span>
+                <span class="hint">If the handoff hasn't fired this many ms after your movement starts,
+                  the flick stays yours.</span>
+              </div>
+              <div class="ctl">
+                <div class="slider">
+                  <input class="slider-range" id="assist-max-ab" data-assist type="range"
+                    min="300" max="3000" step="100" value="1500" aria-label="Give up after">
+                  <div class="slider-ticks" id="assist-max-ab-ticks" aria-hidden="true"></div>
+                </div>
+                <span class="slider-val num" id="assist-max-ab-value">1500 ms</span>
+              </div>
+            </div>
+            <div class="row">
+              <div class="label">
+                <span class="name">Minimum remaining travel</span>
+                <span class="hint">The handoff never fires with fewer than this many counts left to
+                  cover — there'd be nothing worth finishing.</span>
+              </div>
+              <div class="ctl">
+                <div class="slider">
+                  <input class="slider-range" id="assist-min-remaining" data-assist type="range"
+                    min="0" max="40" step="2" value="8" aria-label="Minimum remaining travel">
+                  <div class="slider-ticks" id="assist-min-remaining-ticks" aria-hidden="true"></div>
+                </div>
+                <span class="slider-val num" id="assist-min-remaining-value">8</span>
+              </div>
+            </div>
+            <div class="row">
+              <div class="label">
+                <span class="name">Reset</span>
+                <span class="hint">Back to the values the ABCurves author tuned in live play.</span>
+              </div>
+              <div class="ctl"><button id="assist-reset" class="btn btn--quiet" type="button">Dev defaults</button></div>
+            </div>
+          </div>
+        </details>
+      </section>
+
+      <!-- ----------------------------------------------------- sensitivity -->
+      <section class="page hidden" data-page="sens">
+        <p class="page-locked">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+          The run in progress keeps the sensitivity and geometry it started with. Changes here take
+          effect on your next run.
+        </p>
+        <div class="onboard hidden" id="sens-onboard">
+          <span class="onboard-ico" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="2" width="14" height="20" rx="7"/><path d="M12 6v4"/></svg>
+          </span>
+          <div>
+            <b>One number sets everything.</b>
+            <p>Pick the game you play and copy your in-game sensitivity — the trainer is then 1:1 with
+              it. Everything else has good defaults.</p>
+          </div>
+        </div>
+
+        <h2>Sensitivity</h2>
+        <div class="panel">
+          <div class="row">
+            <div class="label">
+              <span class="name">Set it from</span>
+              <span class="hint">Your game, or cm/360 and rad/count if you know your numbers.</span>
+            </div>
+            <div class="ctl">
+              <div class="gsel" id="sens-source" data-value="cs2">
+                <button class="gsel-trigger" type="button"
+                        aria-haspopup="listbox" aria-expanded="false" aria-label="Sensitivity source">
+                  <span class="gsel-face"></span>
+                  <span class="gsel-chevron chev" aria-hidden="true">
+                    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6.5 8 10.5 12 6.5"/></svg>
+                  </span>
+                </button>
+                <div class="gsel-panel hidden" role="listbox"
+                     aria-label="Sensitivity source"></div>
+              </div>
+            </div>
+          </div>
+
+          <div class="row" data-sens="game">
+            <div class="label">
+              <span class="name" id="game-sens-name">CS2 sensitivity</span>
+              <span class="hint" id="game-sens-hint"></span>
+            </div>
+            <div class="ctl"><input id="game-sens" type="number" step="0.05" min="0.01" max="20" value="1"></div>
+          </div>
+          <div class="row hidden" data-sens="cm360">
+            <div class="label">
+              <span class="name">Centimetres per 360°</span>
+              <span class="hint">Desk distance for one full turn.</span>
+            </div>
+            <div class="ctl"><input id="cm360" type="number" step="0.5" min="1" max="200" value="40"></div>
+          </div>
+          <div class="row hidden" data-sens="rpc">
+            <div class="label">
+              <span class="name">Radians per count</span>
+              <span class="hint">The raw number. 0.00125 is the ABCurves capture.</span>
+            </div>
+            <div class="ctl"><input id="rpc" type="number" step="0.00005" min="0.00002" max="0.02" value="0.00125"></div>
+          </div>
+
+          <div class="row hidden" id="dpi-row">
+            <div class="label">
+              <span class="name">Mouse DPI</span>
+              <span class="hint">Turns centimetres of desk into mouse counts.</span>
+            </div>
+            <div class="ctl"><input id="dpi" type="number" step="50" min="100" max="32000" value="800"></div>
+          </div>
+        </div>
+        <p class="hint" id="sens-note"></p>
+
+        <details class="fold" id="sens-advanced">
+          <summary>
+            <span>Advanced</span>
+            <span class="fold-chev chev" aria-hidden="true"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6.5 8 10.5 12 6.5"/></svg></span>
+          </summary>
+          <div class="panel">
+            <div class="row">
+              <div class="label">
+                <span class="name">How targets are placed</span>
+                <span class="hint"><b>Angular</b>: the arena looks the same at every sensitivity, like a
+                  real game. <b>Count-locked</b>: your hand travel is pinned to ABCurves' training range
+                  and the arena resizes instead.</span>
+              </div>
+              <div class="ctl">
+                <div class="seg" id="geom-seg">
+                  <div class="seg-pill"></div>
+                  <button class="seg-btn on" type="button" data-value="angular">Angular</button>
+                  <button class="seg-btn" type="button" data-value="counts">Count-locked</button>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div class="panel"><div class="readout" id="sens-readout"></div></div>
+        </details>
+      </section>
+
+      <!-- --------------------------------------------------------- display -->
+      <section class="page hidden" data-page="display">
+        <p class="page-locked live">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="m9 12 2 2 4-4"/></svg>
+          Everything on this page applies to the run in progress the moment you change it.
+        </p>
+        <h2>View</h2>
+        <div class="panel">
+          <div class="row">
+            <div class="label">
+              <span class="name">Field of view</span>
+            </div>
+            <div class="ctl">
+              <div class="seg" id="fov-seg">
+                <div class="seg-pill"></div>
+                <button class="seg-btn on" type="button" data-value="cs2">Match CS2</button>
+                <button class="seg-btn" type="button" data-value="custom">Custom</button>
+              </div>
+            </div>
+          </div>
+          <div class="row" data-fov="cs2">
+            <div class="label">
+              <span class="name">CS2 <code>fov_cs_debug</code></span>
+              <span class="hint">90 is CS2's default.</span>
+            </div>
+            <div class="ctl"><input id="fov-cs" type="number" step="1" min="60" max="130" value="90"></div>
+          </div>
+          <div class="row hidden" data-fov="custom">
+            <div class="label">
+              <span class="name">Horizontal FOV</span>
+              <span class="hint">Degrees across the full window width.</span>
+            </div>
+            <div class="ctl"><input id="fov" type="number" step="1" min="30" max="140" value="106"></div>
+          </div>
+          <div class="row">
+            <div class="label"><span class="name">Crosshair</span></div>
+            <div class="ctl">
+              <select id="crosshair-style">
+                <option value="dot" selected>Dot</option>
+                <option value="cross">Cross</option>
+                <option value="both">Dot and cross</option>
+              </select>
+            </div>
+          </div>
+        </div>
+
+        <h2>Run behaviour</h2>
+        <div class="panel">
+          <div class="row">
+            <div class="label">
+              <span class="name">Record 1 kHz telemetry</span>
+              <span class="hint">Every closed bin, exportable as PHALM-R style CSV.</span>
+            </div>
+            <div class="ctl">
+              <label class="switch"><input type="checkbox" id="telemetry" checked><span class="switch-slider"></span></label>
+            </div>
+          </div>
+          <div class="row">
+            <div class="label">
+              <span class="name">Draw the aim trail</span>
+              <span class="hint">Green is your hand, orange is the generated finish. The seam is where they meet.</span>
+            </div>
+            <div class="ctl">
+              <label class="switch"><input type="checkbox" id="trail" checked><span class="switch-slider"></span></label>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- --------------------------------------------------------- results -->
+      <section class="page hidden" data-page="results">
+        <div id="results-body" class="cmp"></div>
+        <h2>Export</h2>
+        <div class="panel">
+          <div class="row">
+            <div class="label">
+              <span class="name">Save last run</span>
+              <span class="hint">This session&rsquo;s last run &mdash; attempt log as JSON, 1&nbsp;kHz telemetry as CSV.</span>
+            </div>
+            <div class="ctl">
+              <button id="save-session" class="btn" type="button" disabled>Download JSON</button>
+              <button id="download-csv" class="btn" type="button" disabled>Download CSV</button>
+            </div>
+          </div>
+          <div class="row">
+            <div class="label">
+              <span class="name">Clear sessions</span>
+              <span class="hint">Removes the session history stored in this browser.</span>
+            </div>
+            <div class="ctl"><button id="clear-results" class="btn btn--quiet" type="button">Clear</button></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ----------------------------------------------------------- about -->
+      <section class="page hidden" data-page="about">
+        <h2>Why a browser can do this honestly</h2>
+        <p>The crosshair is virtual. Under pointer lock the browser reports raw mouse counts and this page
+          integrates them into a yaw/pitch camera, exactly like the native PHALM-R capture trainer that
+          recorded the ABCurves dataset. Because yaw and pitch are linear in counts, the 2D count plane the
+          model was trained on <em>is</em> the aiming plane here — a 3D target is just a count offset and a
+          count radius.</p>
+
+        <h2>Human only</h2>
+        <p>Bins go straight to the camera. Nothing is generated and nothing is sent anywhere. The seam still
+          runs, so the run records where B <em>would</em> have fired — the same stats exist in both
+          modes.</p>
+
+        <h2>ABCurves assist</h2>
+        <ol>
+          <li>Closed 1 ms count bins feed the causal onset detector from <code>abcurves.seam</code>, ported to
+            JS and configured from the seam contract frozen inside the release Planner checkpoint.</li>
+          <li>On sustained target-aligned movement it marks <b>A</b> and arms the B trigger.</li>
+          <li>At the selected assist point it fires <b>B</b> — 90% on short tasks and 92% on longer ones by
+            default. The A→B prefix is frozen and handed to the model running in a Web Worker on this page.</li>
+          <li>The Planner picks one of sixteen possible finishes; the Renderer turns it into integer counts,
+            one per millisecond. On moving targets, one damped, bounce-aware prediction estimates where
+            <b>C</b> should be when that continuation arrives. Those counts drive the crosshair to <b>C</b>.</li>
+          <li>Your input during the continuation is recorded but not applied — from B the model owns the aim.
+            Control returns to you when the stream ends.</li>
+        </ol>
+
+        <p class="warn">An assisted run is not a measurement of your aim. With the default tuning you
+          contribute roughly the first 90–92% of the travel; the model contributes the landing. It is a
+          demonstration of the model, and it never touches the OS cursor or anything outside this page.</p>
+
+        <h2>Sensitivity and the lens</h2>
+        <p>1:1 with CS2 needs both halves: the same radians per count <em>and</em> the same radians per
+          pixel. So the sensitivity sets the first and the lens matches CS2's own Hor+ projection for the
+          second — 106.3° horizontal at 16:9 from <code>fov_cs_debug 90</code>. The lens is never derived
+          from the sensitivity; tying them together would make the sensitivity cancel itself out on screen.</p>
+        <p>What sensitivity does change is how many counts a flick costs your hand, and that is the axis
+          ABCurves lives on. It was captured at 3.2554 with flicks of 40–500 counts. Play far from that and
+          the Sensitivity tab says how far out you are — angular geometry keeps the arena honest and lets the
+          model extrapolate, count-locked geometry keeps the model honest and shrinks the arena.</p>
+
+        <h2>Source</h2>
+        <p>The model is the released ABCurves seed-7 checkpoint, weights unchanged, ported to run in this
+          page. Code, dataset story and the full README live at
+          <a href="https://github.com/optima-manent/ABCurves" target="_blank" rel="noopener">github.com/optima-manent/ABCurves</a>
+          (MIT), with the original demo at
+          <a href="https://optima-manent.github.io/ABCurves/" target="_blank" rel="noopener">optima-manent.github.io/ABCurves</a>.</p>
+      </section>
+    </main>
+  </div>
+</div>
+
+<div id="toast"></div>
+<script type="module" src="./js/main.js"></script>
+</body>
+</html>
